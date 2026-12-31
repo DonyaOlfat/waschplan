@@ -1,0 +1,803 @@
+{
+  "info": {
+    "_postman_id": "b7e1c4a2-6f3d-4a91-9c20-8e5d1a6b4c30",
+    "name": "Waschplan API",
+    "description": "Every route in `docs/api.md`.\n\n## Setup\n\n1. Import this collection and an environment from `postman/`.\n2. Select **Waschplan Local** (seeded demo house) or **Waschplan Production**.\n3. Local: `npm run dev` and `npm run seed`. The API is `http://localhost:3000`.\n4. Send **Auth → Login**. Postman stores the `session` cookie and sends it on later requests. Register does not set that cookie.\n\nDo not run the whole collection in the Collection Runner. Leave, delete, regenerate invite code, and remove member change the database. `npm run seed` restores the local demo house.\n\n## Variables the scripts fill in\n\n- **Me** saves `userId`, `houseSlug`, and `role`.\n- **Create house**, **Join house**, and **Get house** save `houseSlug` and `inviteCode`.\n- **List machines** saves `machineId` (first washer that is not broken, otherwise the first machine).\n- **Create machine** saves `createdMachineId`. Rename, broken, repair, and delete use that id.\n- **Create booking** chooses the next future Europe/Berlin slot, saves it as `startsAt`, and saves `bookingId` from the response. Each send advances `bookingAttempt`. Set `bookingAttempt` to `0` to start from the next slot again.\n- **List members** saves `memberUserId` (first resident). Update role and Remove member use it.\n\n## Local seed\n\nHouse `wittensteinstr-12`, invite code `WUPP42`. Password `waschplan` for Lena (admin), Jonas, Mira, and Paul.\n\nLena is already in that house, so **Create house** and **Join house** return `409 ALREADY_IN_HOUSE`. Register a new user, log in as them, then create or join. **Leave house** as Lena returns `409 LAST_ADMIN`.\n\n## Slots\n\n`startsAt` is an ISO-8601 datetime with an offset, on a slot boundary: Monday–Saturday 06:00, 08:00, 10:00, 12:00, 14:00, 16:00, 18:00, or 20:00 Europe/Berlin. Sunday is closed. The booking window is the current Berlin week plus the next 3 weeks. `weekStart` is any `YYYY-MM-DD` inside the week you want; the collection sets it to today's Berlin date.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "function berlinDate(date) {",
+          "  const formatter = new Intl.DateTimeFormat('en-CA', {",
+          "    timeZone: 'Europe/Berlin',",
+          "    year: 'numeric',",
+          "    month: '2-digit',",
+          "    day: '2-digit',",
+          "  });",
+          "  const parts = Object.fromEntries(",
+          "    formatter",
+          "      .formatToParts(date)",
+          "      .filter((part) => part.type !== 'literal')",
+          "      .map((part) => [part.type, part.value]),",
+          "  );",
+          "  return `${parts.year}-${parts.month}-${parts.day}`;",
+          "}",
+          "",
+          "const weekStart = berlinDate(new Date());",
+          "pm.collectionVariables.set('weekStart', weekStart);",
+          "if (pm.environment.get('baseUrl')) {",
+          "  pm.environment.set('weekStart', weekStart);",
+          "}"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('Error body has code and message', function () {",
+          "  if (pm.response.code < 400) return;",
+          "  const body = pm.response.json();",
+          "  pm.expect(body.error.code).to.be.a('string').and.not.empty;",
+          "  pm.expect(body.error.message).to.be.a('string').and.not.empty;",
+          "});"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "email", "value": "lena@wittensteinstr.example" },
+    { "key": "password", "value": "waschplan" },
+    { "key": "registerEmail", "value": "ada@example.com" },
+    { "key": "registerName", "value": "Ada" },
+    { "key": "registerPassword", "value": "correct-horse" },
+    { "key": "houseName", "value": "Wittensteinstraße 12" },
+    { "key": "houseSlug", "value": "wittensteinstr-12" },
+    { "key": "inviteCode", "value": "WUPP42" },
+    { "key": "userId", "value": "" },
+    { "key": "role", "value": "" },
+    { "key": "machineId", "value": "" },
+    { "key": "createdMachineId", "value": "" },
+    { "key": "newMachineName", "value": "Postman dryer" },
+    { "key": "machineType", "value": "DRYER" },
+    { "key": "renamedMachineName", "value": "Postman dryer renamed" },
+    { "key": "bookingId", "value": "" },
+    { "key": "startsAt", "value": "" },
+    { "key": "weekStart", "value": "" },
+    { "key": "bookingAttempt", "value": "0" },
+    { "key": "memberUserId", "value": "" },
+    { "key": "memberRole", "value": "ADMIN" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/health",
+            "description": "No auth. `200` `{ \"status\": \"ok\" }`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('status is ok', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "description": "The session cookie is `session`, httpOnly, SameSite=Lax, Path=/, 30 days. Login sets it. Register does not. Logout clears it and still returns `204` when the cookie is missing.",
+      "item": [
+        {
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{registerEmail}}\",\n  \"name\": \"{{registerName}}\",\n  \"password\": \"{{registerPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/register",
+            "description": "No auth. `201` public user with `houseSlug` and `role` null. No `Set-Cookie`.\n\nEmail is trimmed, lowercased, valid, max 254. Name is 1–80 characters. Password is 8–72 characters.\n\n`409 EMAIL_TAKEN` if this email already exists. Change `registerEmail`, then log in as that user before creating or joining a house."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('No password in the body', () => {",
+                  "  pm.expect(body).to.not.have.property('password');",
+                  "  pm.expect(body).to.not.have.property('passwordHash');",
+                  "});",
+                  "pm.test('New user is not in a house', () => {",
+                  "  pm.expect(body.houseSlug).to.eql(null);",
+                  "  pm.expect(body.role).to.eql(null);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/login",
+            "description": "No auth. `200` public user and `Set-Cookie: session=...`.\n\nLocal seed password is `waschplan`. Lena (`lena@wittensteinstr.example`) is the admin. Jonas, Mira, and Paul are residents. Set `email` to switch user, then send this request again. The new cookie replaces the old session.\n\nAfter 10 attempts in 15 minutes from the same IP, the next login is `429 TOO_MANY_REQUESTS`. Wrong password is `401 INVALID_CREDENTIALS`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Session cookie is set', () => {",
+                  "  pm.expect(pm.response.cookies.has('session')).to.eql(true);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test('No password in the body', () => {",
+                  "  pm.expect(body).to.not.have.property('password');",
+                  "  pm.expect(body).to.not.have.property('passwordHash');",
+                  "});",
+                  "function save(key, value) {",
+                  "  if (value === undefined || value === null) return;",
+                  "  pm.collectionVariables.set(key, String(value));",
+                  "  if (pm.environment.get('baseUrl')) pm.environment.set(key, String(value));",
+                  "}",
+                  "save('userId', body.id);",
+                  "if (body.houseSlug) save('houseSlug', body.houseSlug);",
+                  "if (body.role) save('role', body.role);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Me",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/auth/me",
+            "description": "Session required. `200` public user. `houseSlug` and `role` are null when the user is not in a house. `401 UNAUTHENTICATED` when the cookie is missing."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "function save(key, value) {",
+                  "  if (value === undefined || value === null || value === '') return;",
+                  "  pm.collectionVariables.set(key, String(value));",
+                  "  if (pm.environment.get('baseUrl')) pm.environment.set(key, String(value));",
+                  "}",
+                  "save('userId', body.id);",
+                  "save('email', body.email);",
+                  "save('houseSlug', body.houseSlug);",
+                  "save('role', body.role);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/auth/logout",
+            "description": "No auth required. `204` empty body. Clears the `session` cookie. A missing cookie still returns `204`. Send **Login** again before any route that needs a session."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Status is 204', () => pm.response.to.have.status(204));"]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Houses",
+      "description": "One house per user. A logged-in user who is already a member gets `409 ALREADY_IN_HOUSE` from create and join. Non-members of `/:slug` get `404 NOT_FOUND`, including when the house does not exist.",
+      "item": [
+        {
+          "name": "Create house",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{houseName}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/houses",
+            "description": "Session required. `201` public house, `role` `ADMIN`.\n\nName is trimmed, 1–80 characters, and must contain a letter or number (`400` `Name must contain a letter or number.`).\n\nThe seeded admin is already in a house. Register a new user and log in as them first. `409 CONFLICT` when a unique slug and invite code cannot be allocated."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Creator is admin', () => pm.expect(body.role).to.eql('ADMIN'));",
+                  "function save(key, value) {",
+                  "  pm.collectionVariables.set(key, String(value));",
+                  "  if (pm.environment.get('baseUrl')) pm.environment.set(key, String(value));",
+                  "}",
+                  "save('houseSlug', body.slug);",
+                  "save('inviteCode', body.inviteCode);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Join house",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"inviteCode\": \"{{inviteCode}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/houses/join",
+            "description": "Session required. `201` public house, `role` `RESIDENT`.\n\n`inviteCode` is 6 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`, case-insensitive. Local seed code is `WUPP42`.\n\n`404 INVALID_INVITE_CODE` for an unknown code. `409 ALREADY_IN_HOUSE` if this user is already in a house. Log in as a user who has no house."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Joined user is resident', () => pm.expect(body.role).to.eql('RESIDENT'));",
+                  "function save(key, value) {",
+                  "  pm.collectionVariables.set(key, String(value));",
+                  "  if (pm.environment.get('baseUrl')) pm.environment.set(key, String(value));",
+                  "}",
+                  "save('houseSlug', body.slug);",
+                  "save('inviteCode', body.inviteCode);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get house",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}",
+            "description": "Session and membership. `200` public house, including the caller's `role` and the current `inviteCode`.\n\nA slug that is not lowercase letters and digits with single hyphens, has a leading or trailing hyphen, or is longer than 120 characters is `400 VALIDATION_ERROR`. Anyone who is not a member gets `404 NOT_FOUND`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "function save(key, value) {",
+                  "  pm.collectionVariables.set(key, String(value));",
+                  "  if (pm.environment.get('baseUrl')) pm.environment.set(key, String(value));",
+                  "}",
+                  "save('houseSlug', body.slug);",
+                  "save('inviteCode', body.inviteCode);",
+                  "save('role', body.role);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Leave house",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/leave",
+            "description": "Session and membership. `204`. Deletes this user's future bookings (`startsAt` later than now).\n\nThe last admin cannot leave: `409 LAST_ADMIN`. On the local seed, Lena is the only admin, so this returns `409` for her. Log in as Jonas, Mira, or Paul to leave. `npm run seed` puts them back."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Status is 204', () => pm.response.to.have.status(204));"]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Machines",
+      "description": "Members can list machines. Create, rename, broken toggle, and delete are admin only (`403 FORBIDDEN` for a resident). Names are unique within the house.",
+      "item": [
+        {
+          "name": "List machines",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/machines",
+            "description": "Session and membership. `200` array of public machines. The test script saves `machineId` from the first washer that is not broken, otherwise the first machine. Bookings and the week grid use `machineId`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const machines = pm.response.json();",
+                  "pm.test('Body is an array', () => pm.expect(machines).to.be.an('array'));",
+                  "const chosen = machines.find((machine) => machine.type === 'WASHER' && machine.isBroken === false) || machines[0];",
+                  "if (chosen) {",
+                  "  pm.collectionVariables.set('machineId', chosen.id);",
+                  "  if (pm.environment.get('baseUrl')) pm.environment.set('machineId', chosen.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create machine",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{newMachineName}}\",\n  \"type\": \"{{machineType}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/machines",
+            "description": "Admin. `201` public machine. `type` is `WASHER` or `DRYER`. Name is trimmed, 1–80 characters. The body is a strict object.\n\nSaves `createdMachineId`. Rename, mark broken, repair, and delete use that id so the seeded machines stay. `type` comes from `machineType` (`WASHER` or `DRYER`). `409 MACHINE_NAME_TAKEN` if `newMachineName` already exists in this house. Change the variable and send again.\n\nThe local seed already has Waschmaschine 1, Waschmaschine 2, and Trockner."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('createdMachineId', body.id);",
+                  "if (pm.environment.get('baseUrl')) pm.environment.set('createdMachineId', body.id);",
+                  "if (!pm.collectionVariables.get('machineId')) {",
+                  "  pm.collectionVariables.set('machineId', body.id);",
+                  "  if (pm.environment.get('baseUrl')) pm.environment.set('machineId', body.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rename machine",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{renamedMachineName}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/machines/{{createdMachineId}}",
+            "description": "Admin. `200` public machine. Send only `name`. Sending `name` and `isBroken` together, or neither, is `400 VALIDATION_ERROR`. `409 MACHINE_NAME_TAKEN` if another machine in the house already has this name. `404 NOT_FOUND` when the machine is not in this house.\n\nRun **Create machine** first so `createdMachineId` is set."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Name was updated', () => {",
+                  "  pm.expect(pm.response.json().name).to.eql(pm.variables.get('renamedMachineName'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark machine broken",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isBroken\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/machines/{{createdMachineId}}",
+            "description": "Admin. `200` public machine with `isBroken: true`. Future `ACTIVE` bookings on this machine become `AFFECTED`. Past bookings stay as they are. New bookings on it return `409 MACHINE_BROKEN`.\n\nThis uses `createdMachineId`, not the seeded washer in `machineId`. Run **Create machine** first."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Machine is broken', () => pm.expect(pm.response.json().isBroken).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Repair machine",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isBroken\": false\n}"
+            },
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/machines/{{createdMachineId}}",
+            "description": "Admin. `200` with `isBroken: false`. Future `AFFECTED` bookings on this machine become `ACTIVE` again. The 2-booking limit is not checked again."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Machine is repaired', () => pm.expect(pm.response.json().isBroken).to.eql(false));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete machine",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/machines/{{createdMachineId}}",
+            "description": "Admin. `204`. Deletes this machine and its bookings. Uses `createdMachineId` from **Create machine**, so the seeded washers and dryer are left in place."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Status is 204', () => pm.response.to.have.status(204));"]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Bookings",
+      "description": "Opening hours are Monday–Saturday 06:00–22:00 Europe/Berlin, in 2-hour slots. Sunday is closed. A week is Monday–Sunday in Berlin. The booking window is the current Berlin week plus the next 3 weeks.\n\n`BOOKING_LIMIT` counts upcoming `ACTIVE` bookings only (`startsAt` later than now). `AFFECTED` bookings and bookings that have already started do not count. The limit is 2.",
+      "item": [
+        {
+          "name": "Week grid",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/machines/{{machineId}}/week?start={{weekStart}}",
+            "description": "Session and membership. `200` with `machineId`, `weekStart` (that week's Monday), and 48 slots.\n\n`start` is `YYYY-MM-DD`. The collection sets `weekStart` to today's date in Europe/Berlin before this request. Run **List machines** first so `machineId` is set.\n\nSlot status is `past`, then `affected`, then `mine` (caller), `booked` (someone else), `broken` (empty on a broken machine), or `free`. `bookedBy` is the first word of the name and `mine` is present whenever a booking exists. There is no booking id on a slot."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Week has 48 slots', () => pm.expect(body.slots).to.have.lengthOf(48));",
+                  "pm.test('weekStart is a date', () => pm.expect(body.weekStart).to.match(/^\\d{4}-\\d{2}-\\d{2}$/));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create booking",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"machineId\": \"{{machineId}}\",\n  \"startsAt\": \"{{startsAt}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/bookings",
+            "description": "Session and membership. `201` public booking with `status` `ACTIVE`.\n\nThe pre-request script sets `startsAt` to the next free-looking future slot in Europe/Berlin and increments `bookingAttempt`, so sending this again books a later slot. Set `bookingAttempt` to `0` to go back to the soonest slot. You can also type a `startsAt` after disabling that script. It must be an ISO datetime with an offset on a slot boundary.\n\nRun **List machines** first.\n\n`409 MACHINE_BROKEN`, `409 BOOKING_LIMIT` (already 2 upcoming active bookings), `409 SLOT_TAKEN`, `422 OUTSIDE_OPENING_HOURS`, `422 OUTSIDE_BOOKING_WINDOW`, `422 SLOT_IN_PAST`."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function pad(value) {",
+                  "  return String(value).padStart(2, '0');",
+                  "}",
+                  "",
+                  "function berlinParts(date) {",
+                  "  const formatter = new Intl.DateTimeFormat('en-US', {",
+                  "    timeZone: 'Europe/Berlin',",
+                  "    year: 'numeric',",
+                  "    month: '2-digit',",
+                  "    day: '2-digit',",
+                  "    hour: '2-digit',",
+                  "    minute: '2-digit',",
+                  "    hourCycle: 'h23',",
+                  "  });",
+                  "  const parts = {};",
+                  "  for (const part of formatter.formatToParts(date)) {",
+                  "    if (part.type !== 'literal') parts[part.type] = part.value;",
+                  "  }",
+                  "  let hour = Number(parts.hour);",
+                  "  let year = Number(parts.year);",
+                  "  let month = Number(parts.month);",
+                  "  let day = Number(parts.day);",
+                  "  if (hour === 24) {",
+                  "    hour = 0;",
+                  "    const next = new Date(Date.UTC(year, month - 1, day + 1));",
+                  "    year = next.getUTCFullYear();",
+                  "    month = next.getUTCMonth() + 1;",
+                  "    day = next.getUTCDate();",
+                  "  }",
+                  "  return { year, month, day, hour, minute: Number(parts.minute) };",
+                  "}",
+                  "",
+                  "function addDays(year, month, day, days) {",
+                  "  const date = new Date(Date.UTC(year, month - 1, day + days));",
+                  "  return {",
+                  "    year: date.getUTCFullYear(),",
+                  "    month: date.getUTCMonth() + 1,",
+                  "    day: date.getUTCDate(),",
+                  "  };",
+                  "}",
+                  "",
+                  "function weekday(year, month, day) {",
+                  "  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();",
+                  "}",
+                  "",
+                  "function slotIso(year, month, day, hour) {",
+                  "  for (const offset of ['+01:00', '+02:00']) {",
+                  "    const iso = `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:00:00.000${offset}`;",
+                  "    const wall = berlinParts(new Date(iso));",
+                  "    if (wall.year === year && wall.month === month && wall.day === day && wall.hour === hour) {",
+                  "      return iso;",
+                  "    }",
+                  "  }",
+                  "  return null;",
+                  "}",
+                  "",
+                  "const today = berlinParts(new Date());",
+                  "const slotHours = [6, 8, 10, 12, 14, 16, 18, 20];",
+                  "const slots = [];",
+                  "",
+                  "for (let offset = 0; offset < 28; offset += 1) {",
+                  "  const date = addDays(today.year, today.month, today.day, offset);",
+                  "  if (weekday(date.year, date.month, date.day) === 0) continue;",
+                  "  for (const hour of slotHours) {",
+                  "    const iso = slotIso(date.year, date.month, date.day, hour);",
+                  "    if (!iso) continue;",
+                  "    if (new Date(iso).getTime() <= Date.now()) continue;",
+                  "    slots.push(iso);",
+                  "  }",
+                  "}",
+                  "",
+                  "const storedAttempt = pm.environment.get('bookingAttempt') || pm.collectionVariables.get('bookingAttempt') || '0';",
+                  "const attempt = Number(storedAttempt);",
+                  "const index = Number.isFinite(attempt) && attempt >= 0 ? attempt : 0;",
+                  "const startsAt = slots[index] || slots[slots.length - 1];",
+                  "",
+                  "if (startsAt) {",
+                  "  pm.collectionVariables.set('startsAt', startsAt);",
+                  "  const nextAttempt = String(slots[index] ? index + 1 : index);",
+                  "  pm.collectionVariables.set('bookingAttempt', nextAttempt);",
+                  "  if (pm.environment.get('baseUrl')) {",
+                  "    pm.environment.set('startsAt', startsAt);",
+                  "    pm.environment.set('bookingAttempt', nextAttempt);",
+                  "  }",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Booking is active', () => pm.expect(body.status).to.eql('ACTIVE'));",
+                  "pm.collectionVariables.set('bookingId', body.id);",
+                  "if (pm.environment.get('baseUrl')) pm.environment.set('bookingId', body.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My bookings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/bookings/me",
+            "description": "Session and membership. `200` array of this caller's upcoming `ACTIVE` and `AFFECTED` bookings in this house, sorted by `startsAt` then `id`. Each item includes `machine` with `id`, `name`, and `type`. Upcoming means `startsAt` later than now."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const bookings = pm.response.json();",
+                  "pm.test('Body is an array', () => pm.expect(bookings).to.be.an('array'));",
+                  "if (bookings.length > 0 && !pm.collectionVariables.get('bookingId')) {",
+                  "  pm.collectionVariables.set('bookingId', bookings[0].id);",
+                  "  if (pm.environment.get('baseUrl')) pm.environment.set('bookingId', bookings[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel booking",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/bookings/{{bookingId}}",
+            "description": "Session and membership. `204`. The owner or an admin can cancel an upcoming booking. The row is hard-deleted, so the slot can be booked again.\n\nA resident who cancels someone else's booking gets `403 FORBIDDEN`. A booking that has already started gets `422 SLOT_IN_PAST`. Unknown id is `404 NOT_FOUND`.\n\nRun **Create booking** first, or **My bookings**, so `bookingId` is set."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Status is 204', () => pm.response.to.have.status(204));"]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Admin",
+      "description": "Admin only. A member who is not an admin gets `403 FORBIDDEN`. A caller who is not in the house gets `404 NOT_FOUND`.",
+      "item": [
+        {
+          "name": "List members",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/members",
+            "description": "Admin. `200` members sorted by membership `createdAt`, then `name`. Each item is `userId`, `name`, `email`, `role`.\n\nThe test script saves `memberUserId` from the first `RESIDENT`. Update role and Remove member use that id. Log in as Lena on the local seed."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const members = pm.response.json();",
+                  "pm.test('Body is an array', () => pm.expect(members).to.be.an('array'));",
+                  "const resident = members.find((member) => member.role === 'RESIDENT') || members[0];",
+                  "if (resident) {",
+                  "  pm.collectionVariables.set('memberUserId', resident.userId);",
+                  "  if (pm.environment.get('baseUrl')) pm.environment.set('memberUserId', resident.userId);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Regenerate invite code",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/invite-code",
+            "description": "Admin. No body. `200` public house with `role` `ADMIN` and a new `inviteCode`. The old code stops working. The test script saves the new code into `inviteCode`.\n\nOn the local seed this replaces `WUPP42`. `npm run seed` sets it back. `409 CONFLICT` when a new unique code cannot be allocated."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Invite code changed', () => pm.expect(body.inviteCode).to.be.a('string').with.lengthOf(6));",
+                  "pm.collectionVariables.set('inviteCode', body.inviteCode);",
+                  "if (pm.environment.get('baseUrl')) pm.environment.set('inviteCode', body.inviteCode);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update member role",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"{{memberRole}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/members/{{memberUserId}}",
+            "description": "Admin. `200` `{ userId, name, email, role }`. `role` is `ADMIN` or `RESIDENT` (variable `memberRole`, default `ADMIN`).\n\nRun **List members** first. Demoting the last admin returns `409 LAST_ADMIN`. The default promotes the first resident, which leaves Lena as an admin."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Role matches memberRole', () => {",
+                  "  pm.expect(pm.response.json().role).to.eql(pm.variables.get('memberRole'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Remove member",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/houses/{{houseSlug}}/members/{{memberUserId}}",
+            "description": "Admin. `204`. Deletes that member's future bookings. The last admin cannot be removed (`409 LAST_ADMIN`).\n\nUses `memberUserId` from **List members**, which is the first resident on the local seed. `npm run seed` restores removed demo users. After this, that user gets `404` on this house until they join again."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Status is 204', () => pm.response.to.have.status(204));"]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
