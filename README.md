@@ -2,7 +2,7 @@
 
 A laundry room booking app for German apartment buildings. Residents join their building with an invite code and book washing machine or dryer slots on a weekly grid. Two people can never book the same slot: the database guarantees it.
 
-**Status:** backend in progress. The backend is built first, then the React frontend.
+**Status:** the backend is finished. The React frontend is in progress.
 
 ## Local setup
 
@@ -62,6 +62,10 @@ All four users sign in with the password `waschplan`:
 - Paul, `paul@wittensteinstr.example`, resident
 
 Running the seed again updates these same rows.
+
+## Frontend
+
+The React app lives in `client/`. Start the API first, then see [client/README.md](client/README.md).
 
 ## Architecture
 
