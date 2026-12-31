@@ -5,7 +5,7 @@ export default {
     'scope-enum': [
       2,
       'always',
-      ['api', 'auth', 'db', 'house', 'machine', 'slots', 'booking', 'admin', 'deps'],
+      ['api', 'auth', 'db', 'house', 'machine', 'slots', 'booking', 'admin', 'client', 'deps'],
     ],
     'subject-case': [2, 'always', 'lower-case'],
     'subject-full-stop': [2, 'never', '.'],
