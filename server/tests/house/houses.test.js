@@ -106,7 +106,7 @@ describe('houses', () => {
       expect(again.body).toEqual({
         error: {
           code: 'ALREADY_IN_HOUSE',
-          message: 'You are already in a house.',
+          message: 'You are already in a building.',
         },
       });
       expect(await prisma.house.count()).toBe(2);
@@ -327,7 +327,7 @@ describe('houses', () => {
       expect(response.body).toEqual({
         error: {
           code: 'LAST_ADMIN',
-          message: 'A house must keep at least one admin.',
+          message: 'A building must keep at least one admin.',
         },
       });
       expect(await prisma.membership.count()).toBe(1);

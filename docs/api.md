@@ -26,8 +26,8 @@ Responses never include `password` or `passwordHash`.
 | `NOT_FOUND`              | 404    | Not found.                                 |
 | `INVALID_INVITE_CODE`    | 404    | This invite code is not valid.             |
 | `CONFLICT`               | 409    | This conflicts with existing data.         |
-| `ALREADY_IN_HOUSE`       | 409    | You are already in a house.                |
-| `LAST_ADMIN`             | 409    | A house must keep at least one admin.      |
+| `ALREADY_IN_HOUSE`       | 409    | You are already in a building.             |
+| `LAST_ADMIN`             | 409    | A building must keep at least one admin.   |
 | `MACHINE_NAME_TAKEN`     | 409    | A machine with this name already exists.   |
 | `MACHINE_BROKEN`         | 409    | This machine is broken.                    |
 | `BOOKING_LIMIT`          | 409    | You already have 2 upcoming bookings.      |
