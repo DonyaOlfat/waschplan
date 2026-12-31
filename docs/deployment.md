@@ -40,11 +40,11 @@ curl "$BASE/api/health"
 
 curl -X POST "$BASE/api/auth/register" \
   -H 'Content-Type: application/json' \
-  -d '{"email":"ada@example.com","name":"Ada","password":"correct-horse"}'
+  -d '{"email":"ada@example.com","name":"Ada","password":"YOUR_PASSWORD"}'
 
 curl -c "$JAR" -X POST "$BASE/api/auth/login" \
   -H 'Content-Type: application/json' \
-  -d '{"email":"ada@example.com","password":"correct-horse"}'
+  -d '{"email":"ada@example.com","password":"YOUR_PASSWORD"}'
 
 curl -b "$JAR" -X POST "$BASE/api/houses" \
   -H 'Content-Type: application/json' \
