@@ -12,7 +12,7 @@ const NOT_FOUND = { error: { code: 'NOT_FOUND', message: 'Not found.' } };
 const FORBIDDEN = { error: { code: 'FORBIDDEN', message: 'You are not allowed to do that.' } };
 const UNAUTHENTICATED = { error: { code: 'UNAUTHENTICATED', message: 'You need to log in.' } };
 const LAST_ADMIN = {
-  error: { code: 'LAST_ADMIN', message: 'A house must keep at least one admin.' },
+  error: { code: 'LAST_ADMIN', message: 'A building must keep at least one admin.' },
 };
 const INVALID_INVITE_CODE = {
   error: { code: 'INVALID_INVITE_CODE', message: 'This invite code is not valid.' },
